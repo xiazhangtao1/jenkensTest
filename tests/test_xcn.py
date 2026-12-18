@@ -1,3 +1,4 @@
+from contextlib import redirect_stdout
 import importlib.util
 import io
 import json
@@ -76,11 +77,32 @@ class ReleaseTests(unittest.TestCase):
         script.chmod(0o755)
         for offline in ['true', 'false']:
             os.environ['XRAN_OFFLINE'] = offline
-            with patch.object(runner, 'ensure_docker'):
+            with patch.object(runner, 'ensure_docker'), redirect_stdout(io.StringIO()) as output:
                 runner.build()
+            self.assertNotIn('Harbor 拒绝推送', output.getvalue())
             self.assertEqual((runner.SOURCE / 'helm/arguments').read_text().splitlines(),
                              (['--offline'] if offline == 'true' else []) + ['26.11.6', '26.11.6'])
             self.assertEqual(json.loads((self.root / 'release-push.json').read_text())['192.168.10.35/xcn/xcn-runtime:26.11.6'], 'failed')
+
+    def test_push_denied_hint_distinguishes_credentials_from_project_permissions(self):
+        script = runner.SOURCE / 'helm/build-release.sh'
+        script.write_text("""#!/bin/sh
+for name in runtime webui monitor; do
+    echo "unauthorized: unauthorized to access repository: xcn/xcn-$name, action: push" >&2
+    echo "192.168.10.35/xcn/xcn-$name:26.11.6: build OK, push FAILED (local image retained)"
+done
+""")
+        script.chmod(0o755)
+        for user, hint in [('', 'xcn.registryCredentialsId'), ('robot$test', 'xcn 项目的推送权限')]:
+            with self.subTest(user=user), patch.dict(os.environ, REGISTRY_USER=user, REGISTRY_PASSWORD='test-secret'), \
+                    patch.object(runner, 'ensure_docker'), redirect_stdout(io.StringIO()) as output:
+                runner.build()
+                self.assertEqual(output.getvalue().count('Harbor 拒绝推送'), 1)
+                self.assertIn(hint, output.getvalue())
+                self.assertNotIn('robot$test', output.getvalue())
+                self.assertNotIn('test-secret', output.getvalue())
+                pushes = json.loads((self.root / 'release-push.json').read_text())
+                self.assertEqual(list(pushes.values()), ['failed'] * 3)
 
     def test_missing_main_entry_is_explicit(self):
         with self.assertRaisesRegex(RuntimeError, '缺少 helm/build-release.sh'):

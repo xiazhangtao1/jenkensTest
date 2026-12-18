@@ -21,6 +21,24 @@ def memory(value):
 
 
 class ConfigurationTests(unittest.TestCase):
+    def test_xcn_harbor_credentials_are_project_specific(self):
+        site = yaml.safe_load((REPO / 'config/site.intranet.yaml').read_text())
+        site['registryCredentialsId'] = 'xran-only'
+        with tempfile.TemporaryDirectory() as directory, patch.object(ci, 'state_dir', return_value=Path(directory)):
+            path = Path(directory) / 'site.yaml'
+            for override in (None, 'custom-xcn', ''):
+                with self.subTest(override=override):
+                    if override is not None:
+                        site['projects'] = {'xcn': {'registryCredentialsId': override}}
+                    path.write_text(yaml.safe_dump(site))
+                    ci.render(SimpleNamespace(site=path, namespace=None, offline=True))
+                    resources = yaml.safe_load_all((Path(directory) / 'resources.yaml').read_text())
+                    data = next(r['data'] for r in resources if r['kind'] == 'ConfigMap')
+                    projects = json.loads(data['site.json'])['projects']
+                    self.assertEqual(projects['x-ran-cloud']['registryCredentialsId'], 'xran-only')
+                    self.assertEqual(projects['xcn']['registryCredentialsId'],
+                                     'intranet-harbor-xcn' if override is None else override)
+
     def test_direct_node_admission_binds_both_pending_claims(self):
         calls = []
         def kubectl(*args, **kwargs):

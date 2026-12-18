@@ -101,12 +101,19 @@ def release_build():
         (directory / relative(name)).unlink(missing_ok=True)
     command = spec.get('command', ['./build-release.sh']) + (['--offline'] if os.environ['XRAN_OFFLINE'] == 'true' else []) + [chart, app]
     pushes = {}
-    with (ROOT / 'release-build.log').open('w') as log:
-        process = subprocess.Popen(command, cwd=directory, stdout=subprocess.PIPE,
-                                   stderr=subprocess.STDOUT, text=True)
+    push_denied = False
+    with (ROOT / 'release-build.log').open('w') as log, subprocess.Popen(
+            command, cwd=directory, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as process:
         for line in process.stdout:
             log.write(line)
             print(line, end='', flush=True)
+            if not push_denied and re.search(r'\bunauthorized\b.*\baction:\s*push\b', line, re.I):
+                push_denied = True
+                if os.environ.get('REGISTRY_USER'):
+                    print('Harbor 拒绝推送，请核对登录地址与镜像仓库地址，以及账号在 xcn 项目的推送权限。', flush=True)
+                else:
+                    print('Harbor 拒绝推送，未注入 Jenkins 仓库凭据。请检查 xcn.registryCredentialsId '
+                          '及 projects.xcn.registryCredentialsId 覆盖项。', flush=True)
             match = re.match(r'^(\S+): build OK, push (OK|FAILED)', line)
             if match:
                 pushes[match[1]] = 'success' if match[2] == 'OK' else 'failed'

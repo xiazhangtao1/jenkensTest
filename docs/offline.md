@@ -89,7 +89,12 @@ kubectl -n jenkins create secret generic xran-build-trust \
 Secret 会自动只读挂载到每个编译 Pod；流水线启用严格主机校验，并通过 ssh-agent 注入所选 Jenkins 凭据。
 离线出口策略允许 RFC1918 内网的所有端口，包含 `192.168.10.82:29418`，仍需目标网络/防火墙允许节点与 Pod 访问。
 
-Registry 凭据同样使用 Credentials，填 registryCredentialsId。内网 Harbor CA 通过 Secret 挂载给每个新构建 Pod；
+Harbor 业务镜像推送使用 Jenkins 的 `Username with password` 凭据。X-RAN-CLOUD 使用顶层
+`registryCredentialsId`，XCN 使用 `xcn.registryCredentialsId`。内网模板为 XCN 指定了
+`intranet-harbor-xcn`，首次构建前请创建该凭据或改用已有 ID。旧站点需修改实际部署的
+`config/site.local.yaml`，详见 [XCN 推送配置与补推](xcn.md#harbor-推送配置与补推)。
+
+内网 Harbor CA 通过 Secret 挂载给每个新构建 Pod。
 宿主机 `/usr/local/share/ca-certificates/` 中的证书不会自动出现在容器中。
 先使用原始证书文件验证格式；聊天中粘贴的证书可能缺失或损坏，不要靠修改 Base64 字符修补：
 

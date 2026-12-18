@@ -72,6 +72,64 @@ Chart 要求显式站点网络地址，渲染默认读取所选提交的 `helm/t
 默认版本保存与历史回填的专项验收使用 `python3 tests/verify-parameters.py --site /路径/验收-site.yaml`。
 该脚本只接受带 `verificationInstance: true` 的独立命名空间，在槽位内跳过业务编译，并在结束时恢复流水线定义。
 
+## Harbor 推送配置与补推
+
+出现 `build OK, push FAILED` 和 `unauthorized ... action: push` 时，先在内网对比两个任务的生效配置。
+以下命令只显示任务、仓库地址和凭据 ID。默认命名空间为 `jenkins`。
+
+```bash
+sudo kubectl -n jenkins get configmap xran-config -o json |
+  python3 -c 'import json,sys
+s=json.loads(json.load(sys.stdin)["data"]["site.json"])
+for job in ("x-ran-cloud", "xcn"):
+    p={**s, **(s["xcn"] if job=="xcn" else {}), **s.get("projects", {}).get(job, {})}
+    print(job, p["registry"], p.get("registryCredentialsId") or "未配置推送凭据")'
+```
+
+X-RAN-CLOUD 默认推送到 `xnet`，XCN 推送到 `xcn`。即使两个任务使用同一账号，
+该账号也可能只获准推送到 `xnet`。在本次 XCN 日志中检索 `Login Succeeded`，
+若已成功登录到目标地址，优先核对 Harbor 项目权限。若 XCN 的凭据为空，按以下步骤配置。
+
+1. 在 Harbor 确认项目 `xcn` 已存在。建议使用仅有该项目拉取和推送权限的机器人账号。只允许可信代码使用推送凭据，业务脚本会在登录后的构建环境中运行。
+2. 在 **Manage Jenkins → Credentials → System → Global credentials → Add Credentials** 创建 `Username with password` 凭据。ID 填 `intranet-harbor-xcn`，用户名填完整机器人名称，密码填机器人密钥。已有可用凭据可直接使用其 ID。
+3. 修改 `config/site.local.yaml` 已有的 `xcn` 段，保留其余字段。若配置了 `projects.xcn.registryCredentialsId`，该项优先，包括空字符串。宿主机的 `docker login` 和节点拉取编译镜像的 `compilerImagePullSecrets` 都不会给独立构建 Pod 登录。
+
+```yaml
+xcn:
+  registry: 192.168.10.35
+  registryCredentialsId: intranet-harbor-xcn
+```
+
+凭据 ID 为空时流水线跳过登录。指定的 ID 不存在或登录失败时，构建会在业务编译前停止。
+仅更新 Jenkins 中同一 ID 的密码或 Harbor 项目权限时，直接重试即可。更改站点文件后，等在途任务完成，再执行以下命令。无需重建任何镜像。
+
+```bash
+sudo env "PATH=$PATH:$PWD/.cache/tools" make deploy SITE=config/site.local.yaml OFFLINE=1
+```
+
+复查上述 ConfigMap，再提交构建。日志应出现 `Login Succeeded` 和三条 `build OK, push OK`。
+若已登录仍被拒绝，确认登录地址与业务镜像前缀一致，并检查该账号对 `xcn` 项目的推送权限。
+
+**补推已归档的镜像** 可免去重新编译。将同一次构建的三个 tar、Chart 和 `SHA256SUMS`
+下载到同一空目录。确认 Harbor 上的同名标签可写且没有其他构建发布该版本。
+在已信任 Harbor CA 的内网 Docker 主机上进入该目录，按实际 APP_VERSION 修改示例。
+
+```bash
+(
+  set -euo pipefail
+  tag=26.12.18
+  sha256sum -c SHA256SUMS
+  sudo docker login 192.168.10.35
+  for name in xcn-runtime xcn-webui xcn-monitor; do
+    ref="192.168.10.35/xcn/$name:$tag"
+    sudo docker load -i "$name.tar" | grep -Fx "Loaded image: $ref"
+    sudo docker push "$ref"
+  done
+)
+```
+
+核对三次推送的 digest 和 Harbor 标签。补推不会修改原构建 `metadata.json` 中的推送记录。
+
 ## cgroup v2 节点上的 DinD
 
 镜像构建的第一条 `RUN` 若报 `cannot enter cgroupv2 ... with domain controllers -- it is in an invalid state`，

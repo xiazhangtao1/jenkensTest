@@ -31,6 +31,7 @@ compilerImagePullSecrets: []
 gitUrl: ssh://xiazhangtao@192.168.10.82:29418/X-RAN-CLOUD
 gitCredentialsId: intranet-gerrit-ssh
 registry: 192.168.10.35
+# X-RAN-CLOUD 镜像推送凭据，XCN 单独配置在下方。
 registryCredentialsId: ''
 registryInsecure: false
 # 部署前创建此 Secret，键为 ca.crt；编译容器与 DinD 共用 Harbor CA。
@@ -87,7 +88,9 @@ xcn:
   gitCredentialsId: intranet-gerrit-ssh
   offline: true
   registry: 192.168.10.35
-  registryCredentialsId: ''
+  # 首次构建前在 Jenkins 创建同名的用户名密码凭据，授予 Harbor xcn 项目拉取和推送权限。
+  # 留空会跳过 docker login。已有站点请同步修改 site.local.yaml。
+  registryCredentialsId: intranet-harbor-xcn
   registryInsecure: false
   ubuntuImage: 192.168.10.35/xnet/ubuntu:22.04
   vppImage: 192.168.10.35/xcn/vpp:26.06
