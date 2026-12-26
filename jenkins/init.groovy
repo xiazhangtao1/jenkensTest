@@ -47,7 +47,7 @@ cfg.projects.each { name, spec ->
         new ChoiceParameterDefinition('REF_TYPE', ['branch', 'tag', 'commit'] as String[], '引用类型'),
         new StringParameterDefinition('GIT_REF', spec.defaultRef as String, '分支名、tag 或 commit SHA')])
     if (spec.adapter == 'xran') definitions.add(new StringParameterDefinition('CHERRY_PICKS', '',
-        '可选，按顺序填写 Gerrit 变更号/补丁集号，用空格分隔，如 12345/2 12350/1。冲突即失败。'))
+        '可选，按顺序填写 Gerrit 变更号/补丁集号，用空格分隔，如 12345/2 12350/1。'))
     if (spec.adapter == 'xcn') {
         definitions.addAll([
             new StringParameterDefinition('CHART_VERSION', '', 'Chart 版本，默认当天日期'),
