@@ -10,6 +10,8 @@ if (isXcn) cfg.putAll(cfg.xcn as Map)
 cfg.putAll(projectSpec.findAll { key, value -> key in ['gitUrl', 'gitCredentialsId', 'registry', 'registryCredentialsId', 'imageRepositories'] })
 def sourceType = params.REF_TYPE as String
 def ref = params.GIT_REF as String
+def picks = projectSpec.adapter == 'xran' ? (params.CHERRY_PICKS ?: '').trim() : ''
+if (picks && !(picks ==~ /[0-9a-z\/ ]+/)) error('CHERRY_PICKS 请填写 Gerrit 变更号/补丁集号，例如 12345/2 12350/1')
 def kind = isXcn ? 'xcn' : (genericProject ? 'service' : params.BUILD_KIND as String)
 def target = isXcn ? 'release' : (kind == 'service' ? params.SERVICE_TARGET : params.IMAGE_TARGET) as String
 def today = new Date(currentBuild.startTimeInMillis).format('yy.M.d', TimeZone.getTimeZone('Asia/Shanghai'))
@@ -138,7 +140,8 @@ def execute = {
                             }
                             stage('检出指定版本') {
                                 def checkoutCommand = {
-                                    withEnv(["XRAN_GIT_SPACE_REQUIREMENTS=${groovy.json.JsonOutput.toJson(gitSpaceRequirements)}"]) {
+                                    withEnv(["XRAN_CHERRY_PICKS=${picks}",
+                                             "XRAN_GIT_SPACE_REQUIREMENTS=${groovy.json.JsonOutput.toJson(gitSpaceRequirements)}"]) {
                                         sh 'python3 .xran-platform/git_checkout.py'
                                     }
                                 }
@@ -150,10 +153,12 @@ def execute = {
                                     }
                                 } else checkoutCommand()
                                 def checkout = XranStorage.parseJson(readFile('checkout.json'))
+                                if (picks && !checkout.cherryPicks) error('检出脚本未返回 Cherry Pick 记录，请更新运行脚本')
                                 metadata.putAll(checkout)
                                 echo groovy.json.JsonOutput.toJson(XranStorage.sweep(cfg))
                                 currentBuild.displayName = "#${env.BUILD_NUMBER} ${target} ${checkout.commit.take(9)}"
                                 currentBuild.description = "${metadata.startedAt} | ${metadata.userId} | ${sourceType}:${ref} | commit=${checkout.commit} | compiler=${compilerImage} (${compilerPolicy})"
+                                if (picks) currentBuild.description += " | base=${checkout.baseCommit} | picks=${picks}"
                                 if (isXcn) currentBuild.description += " | chart=${chartVersion} app=${imageTag} offline=${offline}"
                             }
                             stage('编译与打包') {
@@ -178,14 +183,16 @@ def execute = {
                             stage('归档与构建信息') {
                                 metadata.result = outcome
                                 metadata.durationMillis = System.currentTimeMillis() - started
-                                withEnv(["XRAN_BUILD_METADATA=${groovy.json.JsonOutput.toJson(metadata)}"]) {
+                                if (picks && !metadata.cherryPicks) {
+                                    echo 'Cherry Pick 检出未完成，跳过产物归集'
+                                } else withEnv(["XRAN_BUILD_METADATA=${groovy.json.JsonOutput.toJson(metadata)}"]) {
                                     def status = sh(returnStatus: true, script: 'python3 .xran-platform/run-build.py collect')
                                     if (status != 0 && outcome == 'SUCCESS') {
                                         outcome = 'FAILURE'
                                         failure = new RuntimeException('产物完整性或数量校验失败')
                                     }
                                 }
-                                if (fileExists('collection.json')) {
+                                if ((!picks || metadata.cherryPicks) && fileExists('collection.json')) {
                                     def collection = XranStorage.parseJson(readFile('collection.json'))
                                     if (collection.warnings) {
                                         echo collection.warnings.join('；')

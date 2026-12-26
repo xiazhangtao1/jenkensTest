@@ -39,6 +39,7 @@ class RuntimeTests(unittest.TestCase):
         cls.bare = cls.root / 'X-RAN-CLOUD.git'
         subprocess.run(['git', 'clone', '--mirror', '--no-hardlinks', str(fixture), str(cls.bare)], check=True,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(['git', '-C', str(cls.bare), 'update-ref', 'refs/changes/23/123/4', 'main'], check=True)
         subprocess.run(['git', '-C', str(cls.bare), 'update-server-info'], check=True)
         cls.server = ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=str(cls.root)))
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
@@ -105,6 +106,23 @@ class RuntimeTests(unittest.TestCase):
                         members = [m for m in archive if m.name.endswith('/build.json')]
                         for member in members:
                             self.assertEqual(json.load(archive.extractfile(member))['commit'], self.head)
+
+    def test_package_identifies_integrated_head(self):
+        os.environ.update(XRAN_REF_TYPE='commit', XRAN_REF=self.old, XRAN_CHERRY_PICKS='123/4',
+                          XRAN_TARGET='services_all')
+        runner.checkout()
+        runner.build()
+        self.assertEqual(runner.collect(), 0)
+        meta = json.loads((runner.PUBLISH / 'metadata.json').read_text())
+        self.assertEqual(meta['baseCommit'], self.old)
+        self.assertEqual(meta['cherryPicks'][0]['sourceCommit'], self.head)
+        self.assertNotIn(meta['commit'], [self.old, self.head])
+        package = runner.PUBLISH / meta['files'][0]['name']
+        self.assertTrue(package.name.endswith(meta['commit'][:9] + '.tar.gz'))
+        with tarfile.open(package) as archive:
+            for service in ('serviceA', 'serviceB', 'serviceC'):
+                info = json.load(archive.extractfile(service + '/build.json'))
+                self.assertEqual(info['commit'], meta['commit'])
 
     def test_truncated_archive_fails_collection(self):
         runner.checkout()

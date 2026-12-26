@@ -56,7 +56,7 @@ class Git:
             if usage.free < required:
                 raise DiskPressure(f'Git 所在磁盘空间不足: {path}; available={usage.free}, required={required}')
 
-    def __call__(self, *args, cwd=None, capture=False, checked=True):
+    def __call__(self, *args, cwd=None, capture=False, checked=True, env=None):
         self.guard()
         command = ['git', '-c', 'gc.auto=0', '-c', 'maintenance.auto=false',
                    '-c', 'pack.threads=2', '-c', 'pack.windowMemory=64m']
@@ -65,7 +65,7 @@ class Git:
         command += list(map(str, args))
         # Inherit the flock descriptor: an orphaned Git writer must keep the lock.
         with tempfile.TemporaryFile(mode='w+') as output:
-            process = subprocess.Popen(command, cwd=cwd, stdout=output if capture else None,
+            process = subprocess.Popen(command, cwd=cwd, env=env, stdout=output if capture else None,
                                        start_new_session=True,
                                        pass_fds=() if self.lock_fd is None else (self.lock_fd,))
             try:
@@ -262,6 +262,45 @@ def cached_checkout(root, source, kind, ref, url, timings, verify_objects=False)
         os.umask(old_umask)
 
 
+def review_refs(value):
+    refs = []
+    seen = set()
+    for entry in value.split():
+        match = re.fullmatch(r'(?:refs/changes/([0-9]{2})/)?([1-9][0-9]*)/([1-9][0-9]*)', entry)
+        if not match:
+            raise ValueError(f'非法 CHERRY_PICKS 条目 {entry}，请指定变更号/补丁集号，例如 12345/2')
+        prefix, change, patch = match.groups()
+        suffix = change.zfill(2)[-2:]
+        if prefix and prefix != suffix:
+            raise ValueError(f'Gerrit 引用目录应为 {suffix}: {entry}')
+        if change in seen:
+            raise ValueError(f'同一次构建不能重复选择变更 {change}')
+        seen.add(change)
+        refs.append(f'refs/changes/{suffix}/{change}/{patch}')
+    return refs
+
+
+def cherry_pick(git, source, refs):
+    records = []
+    for ref in refs:
+        print(f'Cherry Pick {ref}', flush=True)
+        if git('fetch', '--no-tags', '--no-recurse-submodules', 'origin', ref, cwd=source, checked=False):
+            raise RuntimeError(f'拉取 {ref} 失败，请检查项目、补丁集编号和读取权限')
+        sha = git('rev-parse', '--verify', 'FETCH_HEAD^{commit}', cwd=source, capture=True)
+        # Keep the temporary commit reproducible for the same base and ordered patch sets.
+        date = git('show', '-s', '--format=%cI', sha, cwd=source, capture=True)
+        env = dict(os.environ, GIT_COMMITTER_NAME='Jenkins', GIT_COMMITTER_EMAIL='jenkins@example.invalid',
+                   GIT_COMMITTER_DATE=date)
+        if git('cherry-pick', '--no-gpg-sign', '-x', sha, cwd=source, env=env, checked=False):
+            conflicts = git('diff', '--name-only', '--diff-filter=U', cwd=source, capture=True)
+            detail = '冲突文件:\n' + conflicts if conflicts else '请检查是否为空提交、已集成或合并提交'
+            git('cherry-pick', '--abort', cwd=source, checked=False)
+            raise RuntimeError(f'Cherry Pick 失败 {ref} ({sha})，{detail}')
+        records.append({'ref': ref, 'sourceCommit': sha,
+                        'commit': git('rev-parse', 'HEAD', cwd=source, capture=True)})
+    return records
+
+
 def checkout(root, source=None, publish=None):
     root = Path(root).absolute()
     source, publish = Path(source or root / 'source'), Path(publish or root / 'publish')
@@ -277,6 +316,7 @@ def checkout(root, source=None, publish=None):
             old.unlink()
     timings = {}
     (root / 'checkout.json').unlink(missing_ok=True)
+    refs = review_refs(os.environ.get('XRAN_CHERRY_PICKS', ''))
     enabled = os.environ.get('XRAN_GIT_CACHE_ENABLED', 'false').lower() == 'true'
     for attempt in range(2 if enabled else 1):
         if enabled:
@@ -304,11 +344,18 @@ def checkout(root, source=None, publish=None):
             # and retry once. Normal checkouts never pay for a full fsck.
             print('工作副本检出失败，复查缓存对象后重试一次', flush=True)
             shutil.rmtree(source)
+    metadata = {'commit': sha, 'ref': ref, 'refType': kind, 'repository': url, 'gitCache': cache}
+    if refs:
+        # Only the isolated workspace sees review refs, after releasing the cache lock.
+        start = time.monotonic()
+        print('Cherry Pick 基线: ' + sha, flush=True)
+        records = cherry_pick(git, source, refs)
+        metadata.update(baseCommit=sha, cherryPicks=records, commit=records[-1]['commit'])
+        timings['cherryPickMillis'] = round((time.monotonic() - start) * 1000)
     start = time.monotonic()
     git('submodule', 'update', '--init', '--recursive', cwd=source)
     timings['submoduleMillis'] = round((time.monotonic() - start) * 1000)
     cache['timings'] = timings
-    metadata = {'commit': sha, 'ref': ref, 'refType': kind, 'repository': url, 'gitCache': cache}
     atomic_json(root / 'checkout.json', metadata)
     print('Git 检出统计: ' + json.dumps(cache, ensure_ascii=False), flush=True)
     return metadata

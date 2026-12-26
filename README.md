@@ -69,7 +69,7 @@ make push-compile-image IMAGE_NAME=192.168.10.35/xnet/xran-compile IMAGE_TAG=26.
 
 1. 填写公共参数 COMPILER_IMAGE，选择 COMPILER_IMAGE_PULL_POLICY；分别默认为上述编译镜像和 Always。
 2. 选择 BUILD_KIND=service 或 image。
-3. 选择 REF_TYPE=branch/tag/commit，输入 GIT_REF；短 SHA 必须唯一。
+3. 选择 REF_TYPE=branch/tag/commit，输入 GIT_REF，短 SHA 必须唯一。可在 CHERRY_PICKS 中按顺序追加 Gerrit 补丁集，留空只构建基线。
 4. 服务模式显示 SERVICE_TARGET（单个服务或 services_all）；镜像模式显示 IMAGE_TARGET 和 IMAGE_TAG。all 已取消。
 5. 在该次构建的 Artifacts 下载文件，核对 SHA256SUMS 和 metadata.json。
 
@@ -86,6 +86,26 @@ make push-compile-image IMAGE_NAME=192.168.10.35/xnet/xran-compile IMAGE_TAG=26.
 另提供带注释的 demo-v1.0.0-annotated tag。
 镜像脚本实际执行编译、build、save、push；演示模式使用独立 Registry 和只读 Git 镜像。
 更新模拟源码后重新构建/导入 demo 镜像并重启 xran-demo Deployment，刷新内网模拟 Git。
+
+### 从 Gerrit 选择待评审修改
+
+开发者照常用 `git push origin HEAD:refs/for/master` 送审。在 X-RAN-CLOUD 任务中，选择服务或镜像后可填写以下参数。
+
+| 参数 | 示例 | 含义 |
+| --- | --- | --- |
+| REF_TYPE | `branch` | 以检出时的分支头为基线。固定版本建议选 `commit` |
+| GIT_REF | `master` | 选择 commit 时填基线完整 SHA |
+| CHERRY_PICKS | `12345/2 12350/1` | 先应用变更 12345 的第 2 个补丁集，再应用变更 12350 的第 1 个补丁集 |
+
+条目用空格分隔，也可粘贴完整引用，如 `refs/changes/45/12345/2`。请使用 Gerrit 数字变更号和明确的 Patch Set 号。
+同一变更只能选一次。依赖项放在前面，Jenkins 不自动补依赖，也不检查评审状态或目标分支。
+仓库地址需指向能读取这些引用的同一 Gerrit 项目。只选择可信补丁，构建会执行其中的脚本，镜像任务仍会推送，建议使用独立测试标签。
+
+拉取失败、冲突或空提交都会终止构建。控制台会显示失败的引用，冲突时还会列出文件。修改补丁后用新的补丁集号重新构建。
+成功后 `metadata.json` 的 `baseCommit` 是基线，`cherryPicks` 按顺序记录引用、源 SHA 和每步生成的 SHA，顶层 `commit` 是实际编译的临时提交。
+Jenkins 不向 Git 推送集成结果。复建请使用 `baseCommit` 和原顺序的补丁集，确保这些引用仍可读取。
+
+已有部署请按[升级 Jenkins](docs/formal-build-upgrade.md#升级-jenkins)更新 Controller 和运行脚本，无需新增 Gerrit 插件。
 
 ## 验证与迁移
 

@@ -52,6 +52,12 @@ class GitCacheTests(unittest.TestCase):
         git(cls.fixture, 'commit', '-m', 'main')
         cls.head = git(cls.fixture, 'rev-parse', 'HEAD')
         git(cls.fixture, 'update-ref', 'refs/changes/01/1/1', cls.feature)
+        git(cls.fixture, 'checkout', '--detach', cls.feature)
+        (cls.fixture / 'version').write_text('review only')
+        git(cls.fixture, 'commit', '-am', 'depends on feature')
+        cls.review = git(cls.fixture, 'rev-parse', 'HEAD')
+        git(cls.fixture, 'update-ref', 'refs/changes/45/12345/2', cls.review)
+        git(cls.fixture, 'checkout', 'main')
         cls.traffic = []
         cls.traffic_lock = threading.Lock()
         cls.blocks = {}
@@ -118,9 +124,9 @@ class GitCacheTests(unittest.TestCase):
                     XRAN_GIT_SPACE_REQUIREMENTS='{}', NO_PROXY='localhost,127.0.0.1',
                     no_proxy='localhost,127.0.0.1', **extra)
 
-    def checkout(self, name='build', project='x-ran-cloud', kind='branch', ref='main', enabled=True):
+    def checkout(self, name='build', project='x-ran-cloud', kind='branch', ref='main', enabled=True, picks=''):
         work = self.root / name; work.mkdir(exist_ok=True)
-        env = self.environment(project, kind, ref)
+        env = self.environment(project, kind, ref, XRAN_CHERRY_PICKS=picks)
         env['XRAN_GIT_CACHE_ENABLED'] = str(enabled).lower()
         result = subprocess.run(['python3', str(DRIVER)], cwd=work, env=env,
                                 capture_output=True, text=True, timeout=40)
@@ -132,6 +138,36 @@ class GitCacheTests(unittest.TestCase):
 
     def cache(self, metadata, project='x-ran-cloud'):
         return self.caches / project / (metadata['gitCache']['key'] + '.git')
+
+    def test_ordered_review_picks_are_isolated(self):
+        picks = '1/1 refs/changes/45/12345/2'
+        work, meta = self.checkout(kind='commit', ref=self.old, picks=picks)
+        self.assertEqual(meta['baseCommit'], self.old)
+        self.assertEqual([item['sourceCommit'] for item in meta['cherryPicks']], [self.feature, self.review])
+        self.assertEqual(git(work/'source', 'rev-parse', 'HEAD'), meta['commit'])
+        self.assertEqual(git(work/'source', 'rev-parse', 'HEAD~2'), self.old)
+        self.assertEqual((work/'source/version').read_text(), 'review only')
+        self.assertFalse(git(self.cache(meta), 'for-each-ref', 'refs/changes'))
+        with self.assertRaises(subprocess.CalledProcessError):
+            git(self.cache(meta), 'cat-file', '-e', self.review)
+        _, repeat = self.checkout('direct', kind='tag', ref='release-v1', picks=picks, enabled=False)
+        self.assertEqual(repeat['commit'], meta['commit'])
+        _, plain = self.checkout()
+        self.assertEqual(plain['commit'], self.head)
+        self.assertNotIn('cherryPicks', plain)
+
+    def test_conflict_or_missing_review_stops_checkout(self):
+        for picks, message in [('1/1 12345/2', '冲突文件:\nversion'), ('2/1', '拉取 refs/changes/02/2/1 失败'),
+                               ('1/1 1/2', '重复选择'), ('refs/changes/02/1/1', '引用目录'),
+                               ('1/latest', '非法 CHERRY_PICKS'), ('--all', '非法 CHERRY_PICKS')]:
+            with self.subTest(picks=picks), self.assertRaises(subprocess.CalledProcessError) as failure:
+                self.checkout(picks=picks)
+            self.assertIn(message, failure.exception.stderr)
+            self.assertFalse((self.root/'build/checkout.json').exists())
+            if picks.startswith('1/1 12345'):
+                self.assertIn('Cherry Pick 失败 refs/changes/01/1/1', failure.exception.stderr)
+                self.assertNotIn('12345/2', failure.exception.stdout)
+                self.assertEqual(git(self.root/'build/source', 'status', '--porcelain'), '')
 
     def test_cold_hot_incremental_transfer_and_independent_history(self):
         begin = len(self.traffic)
