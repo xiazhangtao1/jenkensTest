@@ -2,7 +2,8 @@
 def j=Jenkins.get()
 def cfg=new JsonSlurperClassic().parseText(new File('/var/xran/site.json').text)
 assert cfg.verificationInstance == true: '磁盘压力测试只能在 verificationInstance: true 的独立验收实例运行'
-def jobs=['x-ran-cloud','xcn'].collect { j.getItem(it) }
+def platform=io.xran.jenkins.BuildPlatformConfiguration.get()
+def jobs=platform.managedProjectNames.collect { j.getItemByFullName(it) }.findAll { it != null }
 def finished=jobs.collectMany { job -> job.builds.findAll { !it.isBuilding() && it.getArtifactsDir().exists() } }.sort { a,b -> (a.startTimeInMillis+a.duration) <=> (b.startTimeInMillis+b.duration) }
 assert finished.size() >= 3
 def previous=finished.collectEntries { [(it.externalizableId): it.isKeepLog()] }
@@ -12,7 +13,6 @@ def protectedBuild=eligible[-3]
 def first=eligible[-2]
 def second=eligible[-1]
 def running=jobs.collectMany { job -> job.builds.findAll { it.isBuilding() } }
-def platform=io.xran.jenkins.BuildPlatformConfiguration.get()
 def originalSettings=platform.form
 def liveThreshold=false
 def snapshotReservation=false
@@ -55,7 +55,8 @@ try {
     def normal=XranStorage.sweep(cfg)
     assert normal.deleted.isEmpty()
     def pressured=new HashMap(cfg)
-    pressured.minimumFreeBytes=j.rootDir.usableSpace+1L
+    // 留出小幅磁盘波动余量，每个测试版本已写入 32 MiB。
+    pressured.minimumFreeBytes=j.rootDir.usableSpace+16L*1024*1024
     def result=XranStorage.sweep(pressured)
     assert result.deleted && result.deleted[0].build==first.externalizableId
     assert !new File(protectedBuild.rootDir,'xran-cleaned.json').exists()
@@ -65,6 +66,7 @@ try {
     pressured.minimumFreeBytes=j.rootDir.totalSpace*2L
     try { XranStorage.sweep(pressured) } catch (IllegalStateException expected) { rejected=true }
     assert rejected
+    assert new File(second.rootDir,'xran-cleaned.json').exists()
     assert !new File(protectedBuild.rootDir,'xran-cleaned.json').exists()
     assert running.every { !new File(it.rootDir,'xran-cleaned.json').exists() && it.getArtifactsDir().exists() }
     assert new File(XranStorage.directory(),'cleanup.jsonl').exists()

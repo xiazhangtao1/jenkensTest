@@ -265,7 +265,12 @@ class Verification:
     def storage(self):
         result = self.admin.script((ROOT / 'jenkins/storage.groovy').read_text() + '\n' +
                                    (ROOT / 'tests/storage-integration.groovy').read_text())
-        self.record('磁盘压力、最早回收、保留保护、审计和空间不足拒绝', json.loads(result.strip()))
+        try:
+            details = json.loads(result.strip())
+        except json.JSONDecodeError as exc:
+            (self.state / 'storage-verification.log').write_text(result)
+            raise RuntimeError(f'磁盘压力验收未返回 JSON，见 storage-verification.log。{result[:500]}') from exc
+        self.record('磁盘压力、最早回收、保留保护、审计和空间不足拒绝', details)
 
     def run(self):
         try:
