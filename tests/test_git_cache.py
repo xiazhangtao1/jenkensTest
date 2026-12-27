@@ -79,7 +79,11 @@ class GitCacheTests(unittest.TestCase):
                            REQUEST_METHOD=self.command, CONTENT_TYPE=self.headers.get('Content-Type', ''),
                            CONTENT_LENGTH=str(len(content)), HTTP_GIT_PROTOCOL=self.headers.get('Git-Protocol', ''))
                 result = subprocess.run(['git', 'http-backend'], input=content, stdout=subprocess.PIPE,
-                                        stderr=subprocess.DEVNULL, env=env, check=True)
+                                        stderr=subprocess.DEVNULL, env=env)
+                if result.returncode:
+                    # upload-pack can reject a request for a nonexistent full SHA.
+                    self.send_error(500, 'Git backend rejected request')
+                    return
                 header, _, body = result.stdout.partition(b'\r\n\r\n')
                 headers = [line.split(':', 1) for line in header.decode().splitlines() if ':' in line]
                 status = next((int(value.strip().split()[0]) for name, value in headers if name.lower() == 'status'), 200)
@@ -168,6 +172,69 @@ class GitCacheTests(unittest.TestCase):
                 self.assertIn('Cherry Pick 失败 refs/changes/01/1/1', failure.exception.stderr)
                 self.assertNotIn('12345/2', failure.exception.stdout)
                 self.assertEqual(git(self.root/'build/source', 'status', '--porcelain'), '')
+
+    def test_mixed_cross_branch_picks_preserve_order_and_remote(self):
+        repo = self.root / 'developer'
+        git(self.root, 'clone', self.remote, repo)
+        git(repo, 'config', 'user.name', 'Developer')
+        git(repo, 'config', 'user.email', 'dev@example.invalid')
+        git(repo, 'config', 'commit.gpgsign', 'false')
+        git(repo, 'checkout', '-b', 'personal/work', self.feature)
+        (repo/'version').write_text('personal')
+        git(repo, 'commit', '-am', 'depends on first review')
+        middle = git(repo, 'rev-parse', 'HEAD')
+        (repo/'unselected').write_text('skip this change')
+        git(repo, 'add', 'unselected')
+        git(repo, 'commit', '-m', 'not selected')
+        git(repo, 'push', 'origin', 'personal/work')
+        (repo/'version').write_text('combined')
+        git(repo, 'commit', '-am', 'depends on personal commit')
+        last = git(repo, 'rev-parse', 'HEAD')
+        git(repo, 'push', 'origin', 'HEAD:refs/changes/17/5217/3')
+        git(self.remote, 'update-ref', 'refs/changes/15/5215/2', self.feature)
+        git(self.remote, 'update-ref', 'refs/tags/' + middle[:7], self.head)
+        before = git(self.remote, 'show-ref')
+        commits = []
+        for enabled, token in [(True, middle[:7].upper()), (False, middle)]:
+            picks = f'5215/2  {token} 5217/3'
+            work, meta = self.checkout(str(enabled), kind='commit', ref=self.old, picks=picks, enabled=enabled)
+            records = meta['cherryPicks']
+            self.assertEqual(meta['baseCommit'], self.old)
+            self.assertEqual([r['order'] for r in records], [1, 2, 3])
+            self.assertEqual([r['type'] for r in records], ['gerrit', 'commit', 'gerrit'])
+            self.assertEqual([r['input'] for r in records], picks.split())
+            self.assertEqual([r['sourceCommit'] for r in records], [self.feature, middle, last])
+            self.assertEqual([r['commit'] for r in records],
+                             git(work/'source', 'rev-list', '--reverse', self.old+'..HEAD').splitlines())
+            self.assertEqual(meta['commit'], records[-1]['commit'])
+            self.assertEqual((work/'source/version').read_text(), 'combined')
+            self.assertFalse((work/'source/unselected').exists())
+            commits.append(meta['commit'])
+        self.assertEqual(commits[0], commits[1])
+        self.assertEqual(git(self.remote, 'show-ref'), before)
+
+    def test_commit_pick_validation_and_fallback(self):
+        work, meta = self.checkout(kind='tag', ref='release-v1', picks=self.feature[:8]+' '+self.review)
+        self.assertEqual(meta['cherryPicks'][1]['sourceCommit'], self.review)
+        self.assertEqual((work/'source/version').read_text(), 'review only')
+        tree = git(self.remote, 'rev-parse', 'main^{tree}')
+        merge = git(self.remote, '-c', 'user.name=Dev', '-c', 'user.email=dev@example.invalid',
+                    'commit-tree', tree, '-p', self.head, '-p', self.feature, '-m', 'merge')
+        git(self.remote, 'update-ref', 'refs/heads/merged', merge)
+        for picks, message in [
+                ('1/1 '+self.feature[:7], '重复提交'), (self.feature+' 1/1', '重复提交'),
+                (self.feature[:7]+' '+self.feature.upper(), '重复提交'),
+                ('123abc', '非法 CHERRY_PICKS'), ('a'*41, '非法 CHERRY_PICKS'),
+                ('0'*15, '找不到短 SHA'), ('f'*40, '无法拉取提交'),
+                (tree, '不是 Git 提交对象'), (merge, '合并提交'), (self.old, '已包含在当前历史')]:
+            with self.subTest(picks=picks):
+                with self.assertRaises(subprocess.CalledProcessError) as failure:
+                    self.checkout(kind='commit', ref=self.old, picks=picks)
+                self.assertIn(message, failure.exception.stderr)
+                self.assertFalse((work/'checkout.json').exists())
+        with self.assertRaises(subprocess.CalledProcessError) as failure:
+            self.checkout(picks=self.feature)
+        self.assertIn('冲突文件:\nversion', failure.exception.stderr)
 
     def test_cold_hot_incremental_transfer_and_independent_history(self):
         begin = len(self.traffic)
@@ -346,6 +413,9 @@ class GitCacheTests(unittest.TestCase):
             sha=subprocess.check_output(['git','-C',str(self.remote),'hash-object','-t','commit','-w','--stdin'],input=content).decode().strip()
             git(self.remote,'update-ref',f'refs/heads/collision-{number}',sha)
         with self.assertRaises(subprocess.CalledProcessError):self.checkout(kind='commit',ref=prefix)
+        with self.assertRaises(subprocess.CalledProcessError) as failure:
+            self.checkout(picks=prefix)
+        self.assertIn('不唯一', failure.exception.stderr)
         self.assertFalse((self.root/'build/checkout.json').exists())
 
     def test_relative_submodule_uses_real_origin_after_local_copy(self):

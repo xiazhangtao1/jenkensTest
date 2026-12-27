@@ -6,7 +6,7 @@
 
 每个注册项目保存独立裸仓库，首次获取全部分支、tag 的完整历史，以后增量更新。
 只同步 `refs/heads/*` 和 `refs/tags/*`，不复制 Gerrit 的 `refs/changes/*`。
-X-RAN-CLOUD 指定 `CHERRY_PICKS` 时，释放缓存锁后在本次工作副本中逐个拉取补丁集并应用，再按集成后的版本初始化子模块。
+X-RAN-CLOUD 指定 `CHERRY_PICKS` 时，释放缓存锁后在本次工作副本中按顺序应用 Gerrit 补丁集和 Git 提交。跨分支 SHA 复用已获取的历史，缺失的完整 SHA 在工作副本单独拉取，再按集成后的版本初始化子模块。
 每次先成功更新远端，再固定完整 commit，复制到临时 Pod 的独立 `.git` 和源码目录中编译。
 主分支、相近分支复用已有对象，完整或唯一短 SHA 仍受支持；远端失联或认证失败直接报错，不用旧 main 继续构建。
 子模块继续按原入口初始化；本次未增加子模块或 Git LFS 专用缓存。
@@ -45,9 +45,9 @@ local-path 声明不会预占 20Gi 或提供硬配额；网页预算是所有项
 ```bash
 sudo make platform-plugin OFFLINE=1
 sudo docker build --network none --pull=false \
-  -f docker/controller.Dockerfile -t xran-ci/controller:2.580.2-24 .
-sudo docker save -o /tmp/xran-controller-24.tar xran-ci/controller:2.580.2-24
-sudo ctr -n k8s.io images import /tmp/xran-controller-24.tar
+  -f docker/controller.Dockerfile -t xran-ci/controller:2.580.2-25 .
+sudo docker save -o /tmp/xran-controller-25.tar xran-ci/controller:2.580.2-25
+sudo ctr -n k8s.io images import /tmp/xran-controller-25.tar
 sudo env "PATH=$PATH:$PWD/.cache/tools" \
   make deploy SITE=config/site.local.yaml OFFLINE=1
 ```

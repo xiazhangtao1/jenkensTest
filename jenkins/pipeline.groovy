@@ -11,7 +11,7 @@ cfg.putAll(projectSpec.findAll { key, value -> key in ['gitUrl', 'gitCredentials
 def sourceType = params.REF_TYPE as String
 def ref = params.GIT_REF as String
 def picks = projectSpec.adapter == 'xran' ? (params.CHERRY_PICKS ?: '').trim() : ''
-if (picks && !(picks ==~ /[0-9a-z\/ ]+/)) error('CHERRY_PICKS 请填写 Gerrit 变更号/补丁集号，例如 12345/2 12350/1')
+if (picks && !(picks ==~ /[0-9a-zA-F\/ ]+/)) error('CHERRY_PICKS 请用空格分隔 Gerrit 变更号/补丁集号或 Git Commit SHA，例如 5215/2 b222222 5217/3')
 def kind = isXcn ? 'xcn' : (genericProject ? 'service' : params.BUILD_KIND as String)
 def target = isXcn ? 'release' : (kind == 'service' ? params.SERVICE_TARGET : params.IMAGE_TARGET) as String
 def today = new Date(currentBuild.startTimeInMillis).format('yy.M.d', TimeZone.getTimeZone('Asia/Shanghai'))

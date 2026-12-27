@@ -262,13 +262,16 @@ def cached_checkout(root, source, kind, ref, url, timings, verify_objects=False)
         os.umask(old_umask)
 
 
-def review_refs(value):
-    refs = []
+def parse_picks(value):
+    picks = []
     seen = set()
-    for entry in value.split():
+    for order, entry in enumerate(value.split(), 1):
+        if re.fullmatch(r'[0-9a-fA-F]{7,40}', entry):
+            picks.append((entry, entry.lower(), 'commit'))
+            continue
         match = re.fullmatch(r'(?:refs/changes/([0-9]{2})/)?([1-9][0-9]*)/([1-9][0-9]*)', entry)
         if not match:
-            raise ValueError(f'非法 CHERRY_PICKS 条目 {entry}，请指定变更号/补丁集号，例如 12345/2')
+            raise ValueError(f'非法 CHERRY_PICKS 条目 #{order} {entry}，请填写变更号/补丁集号或 7–40 位十六进制 SHA')
         prefix, change, patch = match.groups()
         suffix = change.zfill(2)[-2:]
         if prefix and prefix != suffix:
@@ -276,27 +279,61 @@ def review_refs(value):
         if change in seen:
             raise ValueError(f'同一次构建不能重复选择变更 {change}')
         seen.add(change)
-        refs.append(f'refs/changes/{suffix}/{change}/{patch}')
-    return refs
+        picks.append((entry, f'refs/changes/{suffix}/{change}/{patch}', 'gerrit'))
+    return picks
 
 
-def cherry_pick(git, source, refs):
-    records = []
-    for ref in refs:
-        print(f'Cherry Pick {ref}', flush=True)
+def resolve_pick(git, source, ref, kind):
+    if kind == 'gerrit':
         if git('fetch', '--no-tags', '--no-recurse-submodules', 'origin', ref, cwd=source, checked=False):
             raise RuntimeError(f'拉取 {ref} 失败，请检查项目、补丁集编号和读取权限')
-        sha = git('rev-parse', '--verify', 'FETCH_HEAD^{commit}', cwd=source, capture=True)
+        return git('rev-parse', '--verify', 'FETCH_HEAD^{commit}', cwd=source, capture=True)
+
+    # Both checkout paths already fetched all heads and tags without a depth limit.
+    # Match object IDs only, even when a branch or tag is named like a short SHA.
+    matches = git('rev-parse', '--disambiguate=' + ref, cwd=source, capture=True).splitlines()
+    if len(matches) > 1:
+        raise ValueError(f'短 SHA {ref} 不唯一，请填写完整提交 SHA')
+    if not matches:
+        if len(ref) < 40:
+            raise ValueError(f'找不到短 SHA {ref}，请确认分支已推送且可读，或填写完整提交 SHA')
+        if git('fetch', '--no-tags', '--no-recurse-submodules', 'origin', ref, cwd=source, checked=False):
+            raise RuntimeError(f'无法拉取提交 {ref}，请确认已推送到当前仓库且允许按 SHA 读取')
+        if git('rev-parse', '--verify', 'FETCH_HEAD', cwd=source, capture=True) != ref:
+            raise RuntimeError(f'远端返回的对象与指定 SHA {ref} 不一致')
+    sha = matches[0] if matches else ref
+    if git('cat-file', '-t', sha, cwd=source, capture=True) != 'commit':
+        raise ValueError(f'{ref} 不是 Git 提交对象')
+    return sha
+
+
+def cherry_pick(git, source, picks):
+    records = []
+    seen = {}
+    for order, (entry, ref, kind) in enumerate(picks, 1):
+        print(f'Cherry Pick #{order} {entry} ({ref})', flush=True)
+        sha = resolve_pick(git, source, ref, kind)
+        if sha in seen:
+            raise ValueError(f'重复提交 {sha}，第 {order} 项与第 {seen[sha]} 项指向同一提交')
+        seen[sha] = order
+        ancestor = git('merge-base', '--is-ancestor', sha, 'HEAD', cwd=source, checked=False)
+        if ancestor == 0:
+            raise ValueError(f'Cherry Pick #{order} {entry} ({sha}) 已包含在当前历史中')
+        if ancestor != 1:
+            raise RuntimeError(f'Cherry Pick #{order} 无法检查提交 {sha} 的历史')
+        info = git('show', '-s', '--format=%cI%n%P', sha, cwd=source, capture=True)
+        date, _, parents = info.partition('\n')
+        if len(parents.split()) > 1:
+            raise ValueError(f'Cherry Pick #{order} {entry} ({sha}) 是合并提交，请选择具体的普通提交')
         # Keep the temporary commit reproducible for the same base and ordered patch sets.
-        date = git('show', '-s', '--format=%cI', sha, cwd=source, capture=True)
         env = dict(os.environ, GIT_COMMITTER_NAME='Jenkins', GIT_COMMITTER_EMAIL='jenkins@example.invalid',
                    GIT_COMMITTER_DATE=date)
         if git('cherry-pick', '--no-gpg-sign', '-x', sha, cwd=source, env=env, checked=False):
-            conflicts = git('diff', '--name-only', '--diff-filter=U', cwd=source, capture=True)
-            detail = '冲突文件:\n' + conflicts if conflicts else '请检查是否为空提交、已集成或合并提交'
+            conflicts = git('-c', 'core.quotePath=false', 'diff', '--name-only', '--diff-filter=U', cwd=source, capture=True)
+            detail = '冲突文件:\n' + conflicts if conflicts else '请检查是否为空提交或修改已集成，详见 Git 日志'
             git('cherry-pick', '--abort', cwd=source, checked=False)
             raise RuntimeError(f'Cherry Pick 失败 {ref} ({sha})，{detail}')
-        records.append({'ref': ref, 'sourceCommit': sha,
+        records.append({'order': order, 'type': kind, 'input': entry, 'ref': ref, 'sourceCommit': sha,
                         'commit': git('rev-parse', 'HEAD', cwd=source, capture=True)})
     return records
 
@@ -316,7 +353,7 @@ def checkout(root, source=None, publish=None):
             old.unlink()
     timings = {}
     (root / 'checkout.json').unlink(missing_ok=True)
-    refs = review_refs(os.environ.get('XRAN_CHERRY_PICKS', ''))
+    picks = parse_picks(os.environ.get('XRAN_CHERRY_PICKS', ''))
     enabled = os.environ.get('XRAN_GIT_CACHE_ENABLED', 'false').lower() == 'true'
     for attempt in range(2 if enabled else 1):
         if enabled:
@@ -345,11 +382,11 @@ def checkout(root, source=None, publish=None):
             print('工作副本检出失败，复查缓存对象后重试一次', flush=True)
             shutil.rmtree(source)
     metadata = {'commit': sha, 'ref': ref, 'refType': kind, 'repository': url, 'gitCache': cache}
-    if refs:
+    if picks:
         # Only the isolated workspace sees review refs, after releasing the cache lock.
         start = time.monotonic()
         print('Cherry Pick 基线: ' + sha, flush=True)
-        records = cherry_pick(git, source, refs)
+        records = cherry_pick(git, source, picks)
         metadata.update(baseCommit=sha, cherryPicks=records, commit=records[-1]['commit'])
         timings['cherryPickMillis'] = round((time.monotonic() - start) * 1000)
     start = time.monotonic()

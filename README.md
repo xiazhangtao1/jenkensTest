@@ -69,7 +69,7 @@ make push-compile-image IMAGE_NAME=192.168.10.35/xnet/xran-compile IMAGE_TAG=26.
 
 1. 填写公共参数 COMPILER_IMAGE，选择 COMPILER_IMAGE_PULL_POLICY；分别默认为上述编译镜像和 Always。
 2. 选择 BUILD_KIND=service 或 image。
-3. 选择 REF_TYPE=branch/tag/commit，输入 GIT_REF，短 SHA 必须唯一。可在 CHERRY_PICKS 中按顺序追加 Gerrit 补丁集，留空只构建基线。
+3. 选择 REF_TYPE=branch/tag/commit，输入 GIT_REF，短 SHA 必须唯一。可在 CHERRY_PICKS 中按顺序追加 Gerrit 补丁集或 Git 提交，留空只构建基线。
 4. 服务模式显示 SERVICE_TARGET（单个服务或 services_all）；镜像模式显示 IMAGE_TARGET 和 IMAGE_TAG。all 已取消。
 5. 在该次构建的 Artifacts 下载文件，核对 SHA256SUMS 和 metadata.json。
 
@@ -87,23 +87,24 @@ make push-compile-image IMAGE_NAME=192.168.10.35/xnet/xran-compile IMAGE_TAG=26.
 镜像脚本实际执行编译、build、save、push；演示模式使用独立 Registry 和只读 Git 镜像。
 更新模拟源码后重新构建/导入 demo 镜像并重启 xran-demo Deployment，刷新内网模拟 Git。
 
-### 从 Gerrit 选择待评审修改
+### 混合选择 Gerrit 补丁集和跨分支提交
 
-开发者照常用 `git push origin HEAD:refs/for/master` 送审。在 X-RAN-CLOUD 任务中，选择服务或镜像后可填写以下参数。
+在 X-RAN-CLOUD 服务包和镜像任务中，可从同一仓库的可读分支中选取已推送的提交，无需为每条提交创建 Gerrit 变更。
 
 | 参数 | 示例 | 含义 |
 | --- | --- | --- |
 | REF_TYPE | `branch` | 以检出时的分支头为基线。固定版本建议选 `commit` |
-| GIT_REF | `master` | 选择 commit 时填基线完整 SHA |
-| CHERRY_PICKS | `12345/2 12350/1` | 先应用变更 12345 的第 2 个补丁集，再应用变更 12350 的第 1 个补丁集 |
+| GIT_REF | `main` | 选择 commit 时填基线完整 SHA |
+| CHERRY_PICKS | `5215/2 b222222 5217/3` | 先应用变更 5215 的第 2 个补丁集，再应用提交 b222222，最后应用变更 5217 的第 3 个补丁集 |
 
-条目用空格分隔，也可粘贴完整引用，如 `refs/changes/45/12345/2`。请使用 Gerrit 数字变更号和明确的 Patch Set 号。
-同一变更只能选一次。依赖项放在前面，Jenkins 不自动补依赖，也不检查评审状态或目标分支。
-仓库地址需指向能读取这些引用的同一 Gerrit 项目。只选择可信补丁，构建会执行其中的脚本，镜像任务仍会推送，建议使用独立测试标签。
+条目用空格分隔。Gerrit 支持数字变更号/补丁集号和完整引用（如 `refs/changes/45/12345/2`）。
+Git SHA 支持 7–40 位十六进制，短 SHA 必须唯一。工作副本已包含远端分支和标签历史，缺少完整 SHA 时会尝试向原仓库单独拉取，能否成功取决于服务端权限。
+只应用选中提交的修改，依赖项请放在前面。仅保存在开发者电脑上的提交无法读取。Jenkins 不检查评审状态或目标分支。
+只选择可信修改，构建会执行其中的脚本，镜像任务仍会推送，建议使用独立测试标签。
 
-拉取失败、冲突或空提交都会终止构建。控制台会显示失败的引用，冲突时还会列出文件。修改补丁后用新的补丁集号重新构建。
-成功后 `metadata.json` 的 `baseCommit` 是基线，`cherryPicks` 按顺序记录引用、源 SHA 和每步生成的 SHA，顶层 `commit` 是实际编译的临时提交。
-Jenkins 不向 Git 推送集成结果。复建请使用 `baseCommit` 和原顺序的补丁集，确保这些引用仍可读取。
+重复选择同一 Gerrit 变更或同一源提交、引用无效、合并提交、已集成、空提交或冲突均会终止构建。冲突时控制台列出文件。
+成功后 `metadata.json` 的 `baseCommit` 是基线，`cherryPicks` 逐项记录序号 `order`、类型 `type`、原始输入 `input`、引用 `ref`、源 SHA `sourceCommit` 和本步生成的 SHA `commit`。顶层 `commit` 是实际编译的临时提交。
+Jenkins 不向 Git 推送集成结果。复建时选择 `REF_TYPE=commit`，以 `baseCommit` 为基线，按原顺序填写 Gerrit 补丁集引用和 Git 提交的完整 `sourceCommit`，确保这些对象仍可读取。
 
 已有部署请按[升级 Jenkins](docs/formal-build-upgrade.md#升级-jenkins)更新 Controller 和运行脚本，无需新增 Gerrit 插件。
 
