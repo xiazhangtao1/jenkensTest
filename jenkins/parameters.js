@@ -31,6 +31,9 @@
   const archives = [".tar", ".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".tar.zst", ".zip", ".7z", ".gz", ".bz2", ".xz", ".zst"];
   style.textContent = archives.map(extension => `#main-panel a[href$="${extension}/*view*/" i]`).join(",\n") +
     " { display: none !important; }\n" +
+    // Empty values have no text grid item to occupy the first column.
+    '#main-panel .jenkins-quote > .jenkins-copy-button[text=""], ' +
+    '#main-panel .jenkins-quote > [data-message-insecure]:has(.jenkins-copy-button[text=""]) { grid-column: 2; }\n' +
     ".xran-build-description-link { display: block; color: inherit; text-decoration: none; }\n" +
     ".xran-build-description-link:hover { text-decoration: underline; }\n" +
     ".xran-build-description-link:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }";
