@@ -49,7 +49,7 @@ def main():
     try:
         definitions = admin.get(admin.job_path + 'api/json?tree=property[parameterDefinitions[name]]')
         names = [p['name'] for prop in definitions['property'] for p in prop.get('parameterDefinitions', [])]
-        assert 'OFFLINE' not in names and len(names) == 6, names
+        assert 'OFFLINE' not in names and 'CHERRY_PICKS' in names and len(names) == 7, names
         marker = "def pod = XranCompiler.template("
         assert marker in original
         admin.set_pipeline(original.replace(marker, "echo('parameter-verification-only'); return\n" + marker, 1))

@@ -45,9 +45,9 @@ cfg.projects.each { name, spec ->
     if (spec.adapter == 'xran') definitions.add(new ChoiceParameterDefinition('BUILD_KIND', ['service', 'image'] as String[], 'service=服务包；image=镜像'))
     definitions.addAll([
         new ChoiceParameterDefinition('REF_TYPE', ['branch', 'tag', 'commit'] as String[], '引用类型'),
-        new StringParameterDefinition('GIT_REF', spec.defaultRef as String, '分支名、tag 或 commit SHA')])
-    if (spec.adapter == 'xran') definitions.add(new StringParameterDefinition('CHERRY_PICKS', '',
-        '可选，按顺序填写 Gerrit 变更号/补丁集号或 Git Commit SHA（7–40 位），用空格分隔，如 5215/2 b222222 5217/3。'))
+        new StringParameterDefinition('GIT_REF', spec.defaultRef as String, '分支名、tag 或 commit SHA'),
+        new StringParameterDefinition('CHERRY_PICKS', '',
+            '可选，按顺序填写 Gerrit 变更号/补丁集号或 Git Commit SHA（7–40 位），用空格分隔，如 5215/2 b222222 5217/3。')])
     if (spec.adapter == 'xcn') {
         definitions.addAll([
             new StringParameterDefinition('CHART_VERSION', '', 'Chart 版本，默认当天日期'),

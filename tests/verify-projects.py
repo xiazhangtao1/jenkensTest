@@ -81,8 +81,8 @@ def main():
     def record(name,**details):report['checks'].append(dict(name=name,status='PASS',**details));print('PASS',name,flush=True)
     definitions=admin.get('job/xtue-cloud/api/json?tree=property[parameterDefinitions[name,choices,defaultParameterValue[value]]]')['property']
     names=[x['name'] for prop in definitions for x in prop.get('parameterDefinitions',[])]
-    assert names==['COMPILER_IMAGE','COMPILER_IMAGE_PULL_POLICY','REF_TYPE','GIT_REF','SERVICE_TARGET'],names
-    record('XTUE 专用五参数，无镜像/Chart 字段')
+    assert names==['COMPILER_IMAGE','COMPILER_IMAGE_PULL_POLICY','REF_TYPE','GIT_REF','CHERRY_PICKS','SERVICE_TARGET'],names
+    record('XTUE 六个参数含 CHERRY_PICKS，无镜像/Chart 字段')
     with admin.request('configure') as response:
         page=response.read().decode();assert 'X-TUE-CLOUD 仅管理员可见' in page
     record('管理员系统表单动态渲染 XTUE 权限开关')

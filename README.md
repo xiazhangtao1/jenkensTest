@@ -89,7 +89,7 @@ make push-compile-image IMAGE_NAME=192.168.10.35/xnet/xran-compile IMAGE_TAG=26.
 
 ### 混合选择 Gerrit 补丁集和跨分支提交
 
-在 X-RAN-CLOUD 服务包和镜像任务中，可从同一仓库的可读分支中选取已推送的提交，无需为每条提交创建 Gerrit 变更。
+所有业务项目（X-RAN-CLOUD 服务和镜像、X-CN-CLOUD 发布、X-TUE-CLOUD 及新增项目）共用可选参数 `CHERRY_PICKS`。留空只构建基线。每个项目可从同一仓库的可读分支中选取已推送的提交，无需为每条提交创建 Gerrit 变更。
 
 | 参数 | 示例 | 含义 |
 | --- | --- | --- |

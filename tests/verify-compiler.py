@@ -71,7 +71,7 @@ def run(args):
         assert parameters['COMPILER_IMAGE']['defaultParameterValue']['value'] == args.cached_compiler_image
         assert parameters['COMPILER_IMAGE_PULL_POLICY']['defaultParameterValue']['value'] == 'Always'
         assert parameters['COMPILER_IMAGE_PULL_POLICY']['choices'] == ['Always', 'IfNotPresent', 'Never']
-        assert len(parameters) == 8
+        assert len(parameters) == 9 and parameters['CHERRY_PICKS']['defaultParameterValue']['value'] == ''
         v.record('服务与镜像任务公共编译参数及默认值', parameters)
 
         # Rendered templates live in a ConfigMap; obtain their exact live content.

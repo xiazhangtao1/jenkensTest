@@ -213,6 +213,14 @@ def main():
         finish(project,submit(project),hit=True,sha=pins[repo]['head'])
         warm=traffic()[repo]-before;assert cold>256*1024 and warm<cold//10
         record('冷/热缓存构建及产物 SHA256',project=project,coldTransferBytes=cold,warmTransferBytes=warm)
+        sources=pins[repo]['picks']
+        picks='5215/2 '+sources[1][:9]+' 5217/3'
+        meta=finish(project,submit(project,CHERRY_PICKS=picks),hit=True)
+        assert meta['baseCommit']==pins[repo]['head']
+        assert [p['sourceCommit'] for p in meta['cherryPicks']]==sources
+        assert [p['order'] for p in meta['cherryPicks']]==[1,2,3]
+        assert meta['commit']==meta['cherryPicks'][-1]['commit']!=meta['baseCommit']
+        record('跨分支混合 Cherry Pick 顺序和产物 SHA256',project=project,commit=meta['commit'])
     finish('xtue-cloud',submit('xtue-cloud',REF_TYPE='tag',GIT_REF='cache-v1',SERVICE_TARGET='tuePhy'),True,pins['XTUE-CLOUD']['old'])
     finish('x-ran-cloud',submit('x-ran-cloud',REF_TYPE='commit',GIT_REF=pins['X-RAN-CLOUD']['old'][:9]),True,pins['X-RAN-CLOUD']['old'])
     _,body=admin.post(descriptor+'clearGitCache',{'gitCacheProject':'x-ran-cloud'});assert '已清空' in body

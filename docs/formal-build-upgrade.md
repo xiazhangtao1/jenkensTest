@@ -1,6 +1,7 @@
 # 将临时验证环境升级为正式构建环境
 
-当前版本为构建平台插件 1.0.7、Controller `xran-ci/controller:2.580.2-26`。
+当前版本为构建平台插件 1.0.7、Controller `xran-ci/controller:2.580.2-27`。
+Controller 27 对所有业务项目开放 CHERRY_PICKS，留空时沿用原构建流程。
 Controller 26 修复构建历史 Parameters 页面空值的复制按钮对齐问题。
 Controller 25 支持在 CHERRY_PICKS 中混合填写 Gerrit 补丁集和 Git 提交 SHA，需同时更新 Controller 和 ConfigMap。
 Controller 23 为 X-RAN-CLOUD 新增可选参数 [CHERRY_PICKS](../README.md#混合选择-gerrit-补丁集和跨分支提交)。请同步部署新的 ConfigMap 检出脚本。
@@ -364,9 +365,9 @@ sudo env "PATH=$PATH:$PWD/.cache/tools" make deploy SITE=config/site.local.yaml 
 ```bash
 sudo make platform-plugin OFFLINE=1
 sudo env DOCKER_BUILDKIT=0 docker build --network none --pull=false \
-  -f docker/controller.Dockerfile -t xran-ci/controller:2.580.2-26 .
-sudo docker save -o /tmp/xran-controller-2.580.2-26.tar xran-ci/controller:2.580.2-26
-sudo ctr -n k8s.io images import /tmp/xran-controller-2.580.2-26.tar
+  -f docker/controller.Dockerfile -t xran-ci/controller:2.580.2-27 .
+sudo docker save -o /tmp/xran-controller-2.580.2-27.tar xran-ci/controller:2.580.2-27
+sudo ctr -n k8s.io images import /tmp/xran-controller-2.580.2-27.tar
 sudo env "PATH=$PATH:$PWD/.cache/tools" make deploy SITE=config/site.local.yaml OFFLINE=1
 ```
 

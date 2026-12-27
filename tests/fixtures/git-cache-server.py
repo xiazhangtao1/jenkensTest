@@ -79,7 +79,13 @@ for name, files in sources.items():
  old=git(work,'rev-parse','HEAD');(work/'VERSION').write_text('2');git(work,'commit','-am','fixture main')
  head=git(work,'rev-parse','HEAD');git(work,'branch','feature/cache',old)
  subprocess.run(['git','clone','--bare',str(work),str(ROOT/(name+'.git'))],check=True)
- pins[name]={'head':head,'old':old}
+ picks=[]
+ for version,ref in [('3','refs/changes/15/5215/2'),('4','refs/heads/personal/test'),('5','refs/changes/17/5217/3')]:
+  (work/'VERSION').write_text(version)
+  git(work,'commit','-am','fixture v'+version)
+  git(work,'push',str(ROOT/(name+'.git')),'HEAD:'+ref)
+  picks.append(git(work,'rev-parse','HEAD'))
+ pins[name]={'head':head,'old':old,'picks':picks}
 (ROOT/'pins.json').write_text(json.dumps(pins))
 traffic={name:0 for name in sources};traffic_lock=threading.Lock()
 
